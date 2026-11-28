@@ -1,0 +1,804 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Location {
+  id           String   @id @default(cuid())
+  code         String   @unique
+  name         String
+  type         String   // FACTORY | SHOP | ADMIN | BRANCH
+  kraBhfId     String   // e.g. '00', '01'
+  isActive     Boolean  @default(true)
+
+  departments      Department[]
+  users            User[]
+  journalEntries   JournalEntry[]
+  journalLines     JournalLine[]
+  lpos             Lpo[]
+  grns             Grn[]
+  productionBatches ProductionBatch[]
+  stockMovements   StockMovement[]
+  purchaseExpenses PurchaseExpense[]
+  etimsDevices     EtimsDevice[]
+  salesInvoices    SalesInvoice[]
+  posCashUps       PosCashUp[]
+  fixedAssets      FixedAsset[]
+  employees        Employee[]
+  timesheetEntries TimesheetEntry[]
+  payrollLines     PayrollLine[]
+  documents        Document[]
+}
+
+model Department {
+  id          String  @id @default(cuid())
+  locationId  String
+  name        String
+  isProdLine  Boolean @default(false)
+
+  location          Location          @relation(fields: [locationId], references: [id])
+  journalEntries    JournalEntry[]
+  journalLines      JournalLine[]
+  productionBatches ProductionBatch[]
+  purchaseExpenses  PurchaseExpense[]
+  employees         Employee[]
+}
+
+model User {
+  id            String   @id @default(cuid())
+  fullName      String
+  email         String   @unique
+  phoneE164     String?
+  passwordHash  String
+  role          String   // ADMIN | FACTORY_MANAGER | SHOP_CASHIER | ACCOUNTANT | AUDITOR_RO
+  defaultLocId  String?
+  totpSecretEnc String?
+  mfaEnabled    Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  defaultLocation Location?     @relation(fields: [defaultLocId], references: [id])
+  sessions        UserSession[]
+  auditLogs       AuditLog[]
+}
+
+model UserSession {
+  id            String    @id @default(cuid())
+  userId        String
+  ipAddress     String
+  userAgent     String?
+  loginAt       DateTime  @default(now())
+  logoutAt      DateTime?
+  revokedReason String?
+
+  user      User       @relation(fields: [userId], references: [id])
+  auditLogs AuditLog[]
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  occurredAt  DateTime @default(now())
+  actorUserId String?
+  sessionId   String?
+  tableName   String
+  recordId    String
+  action      String   // INSERT | UPDATE | REVERSE | APPROVE | ARCHIVE
+  oldValue    String?  // JSON
+  newValue    String?  // JSON
+  reason      String?
+
+  actor   User?        @relation(fields: [actorUserId], references: [id])
+  session UserSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([tableName, recordId, occurredAt])
+}
+
+model FinancialYear {
+  id        String   @id @default(cuid())
+  label     String   @unique // FY2025, FY2026
+  startDate DateTime
+  endDate   DateTime
+  isClosed  Boolean  @default(false)
+
+  periods          FiscalPeriod[]
+  discrepancyNotes AuditDiscrepancyNote[]
+}
+
+model FiscalPeriod {
+  id         String    @id @default(cuid())
+  fyId       String
+  yearNum    Int
+  monthNum   Int
+  quarterNum Int
+  status     String    @default("OPEN") // OPEN | LOCKED | ARCHIVED
+  lockedBy   String?
+  lockedAt   DateTime?
+
+  financialYear     FinancialYear       @relation(fields: [fyId], references: [id])
+  journalEntries    JournalEntry[]
+  assetDepreciations AssetDepreciation[]
+  payrollRuns       PayrollRun[]
+  closingChecklists ClosingChecklist[]
+
+  @@unique([fyId, yearNum, monthNum])
+}
+
+model TransactionCategory {
+  id            String  @id @default(cuid())
+  parentId      String?
+  domain        String  // INCOME | EXPENSE | ASSET | EMPLOYEE | TAX
+  code          String  @unique
+  name          String
+  archiveFolder String
+
+  parent           TransactionCategory?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children         TransactionCategory[] @relation("CategoryTree")
+  journalEntries   JournalEntry[]
+  purchaseExpenses PurchaseExpense[]
+  documents        Document[]
+}
+
+model GlAccount {
+  id            String  @id @default(cuid())
+  code          String  @unique
+  name          String
+  accountType   String  // ASSET | LIABILITY | EQUITY | INCOME | EXPENSE
+  subType       String?
+  isControlAcct Boolean @default(false)
+  isActive      Boolean @default(true)
+
+  journalLines   JournalLine[]
+  bankStatements BankStatement[]
+}
+
+model JournalEntry {
+  id             String   @id @default(cuid())
+  entryNo        String   @unique
+  txDate         DateTime
+  fiscalPeriodId String
+  locationId     String
+  departmentId   String?
+  categoryId     String
+  sourceModule   String   // POS | SALES | PURCHASE | PRODUCTION | PAYROLL | ASSET | BANK | OPENING
+  sourceDocId    String
+  description    String
+  status         String   @default("POSTED") // POSTED | REVERSED
+  reversesJeId   String?
+  createdBy      String
+  createdAt      DateTime @default(now())
+
+  fiscalPeriod       FiscalPeriod        @relation(fields: [fiscalPeriodId], references: [id])
+  location           Location            @relation(fields: [locationId], references: [id])
+  department         Department?         @relation(fields: [departmentId], references: [id])
+  category           TransactionCategory @relation(fields: [categoryId], references: [id])
+  lines              JournalLine[]
+  purchaseExpenses   PurchaseExpense[]
+  salesInvoices      SalesInvoice[]
+  payrollRuns        PayrollRun[]
+  assetDepreciations AssetDepreciation[]
+  bankStatements     BankStatement[]
+}
+
+model JournalLine {
+  id           String  @id @default(cuid())
+  journalId    String
+  glAccountId  String
+  locationId   String
+  departmentId String?
+  debitKes     Float   @default(0)
+  creditKes    Float   @default(0)
+  taxCode      String?
+
+  journal    JournalEntry @relation(fields: [journalId], references: [id])
+  glAccount  GlAccount    @relation(fields: [glAccountId], references: [id])
+  location   Location     @relation(fields: [locationId], references: [id])
+  department Department?  @relation(fields: [departmentId], references: [id])
+
+  @@index([glAccountId, locationId])
+}
+
+model Supplier {
+  id            String  @id @default(cuid())
+  code          String  @unique
+  name          String
+  kraPin        String
+  isVatReg      Boolean @default(true)
+  whtApplicable Boolean @default(false)
+  defaultWhtPct Float   @default(0)
+  phoneE164     String?
+  email         String?
+  paymentTermsD Int     @default(30)
+  isActive      Boolean @default(true)
+
+  preferredItems   Item[]
+  lpos             Lpo[]
+  grns             Grn[]
+  purchaseExpenses PurchaseExpense[]
+}
+
+model Item {
+  id             String  @id @default(cuid())
+  sku            String  @unique
+  name           String
+  itemType       String  // RAW_MATERIAL | WIP | FINISHED_GOOD | PACKAGING | SERVICE
+  uom            String
+  kraItemClsCd   String
+  kraItemCd      String? @unique
+  kraTaxTyCd     String  @default("B") // A=Exempt, B=16% VAT, C=Zero-Rated, D=Non-VAT
+  standardCost   Float   @default(0)
+  retailPrice    Float   @default(0)
+  wholesalePrice Float   @default(0)
+  reorderLevel   Float   @default(0)
+  safetyStock    Float   @default(0)
+  maxStockLevel  Float   @default(0)
+  leadTimeDays   Int     @default(7)
+  prefSupplierId String?
+  isActive       Boolean @default(true)
+
+  prefSupplier       Supplier?         @relation(fields: [prefSupplierId], references: [id])
+  lpoLines           LpoLine[]
+  bomFinished        BomRecipe[]       @relation("FinishedItem")
+  bomRaw             BomRecipe[]       @relation("RawItem")
+  productionBatches  ProductionBatch[]
+  stockMovements     StockMovement[]
+  salesInvoiceLines  SalesInvoiceLine[]
+}
+
+model Lpo {
+  id            String    @id @default(cuid())
+  lpoNo         String    @unique
+  supplierId    String
+  locationId    String
+  lpoDate       DateTime
+  expectedDate  DateTime?
+  status        String    @default("DRAFT") // DRAFT | APPROVED | PARTIAL_RECEIVED | RECEIVED | CANCELLED
+  autoGenerated Boolean   @default(false)
+  totalKes      Float     @default(0)
+  createdBy     String
+  createdAt     DateTime  @default(now())
+
+  supplier Supplier  @relation(fields: [supplierId], references: [id])
+  location Location  @relation(fields: [locationId], references: [id])
+  lines    LpoLine[]
+  grns     Grn[]
+}
+
+model LpoLine {
+  id          String @id @default(cuid())
+  lpoId       String
+  itemId      String
+  qty         Float
+  unitCostKes Float
+  lineTotal   Float
+
+  lpo  Lpo  @relation(fields: [lpoId], references: [id])
+  item Item @relation(fields: [itemId], references: [id])
+}
+
+model Grn {
+  id             String   @id @default(cuid())
+  grnNo          String   @unique
+  lpoId          String?
+  supplierId     String
+  locationId     String
+  deliveryNoteNo String?
+  receivedDate   DateTime
+  receivedBy     String
+  documentId     String?
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  lpo              Lpo?              @relation(fields: [lpoId], references: [id])
+  supplier         Supplier          @relation(fields: [supplierId], references: [id])
+  location         Location          @relation(fields: [locationId], references: [id])
+  purchaseExpenses PurchaseExpense[]
+}
+
+model BomRecipe {
+  id               String @id @default(cuid())
+  finishedItemId   String
+  rawItemId        String
+  qtyPerUnit       Float
+  expectedWastePct Float  @default(0)
+
+  finishedItem Item @relation("FinishedItem", fields: [finishedItemId], references: [id])
+  rawItem      Item @relation("RawItem", fields: [rawItemId], references: [id])
+
+  @@unique([finishedItemId, rawItemId])
+}
+
+model ProductionBatch {
+  id              String    @id @default(cuid())
+  batchNo         String    @unique
+  locationId      String
+  prodLineId      String
+  finishedItemId  String
+  plannedQty      Float
+  actualGoodQty   Float     @default(0)
+  wastageQty      Float     @default(0)
+  wastageReason   String?
+  startedAt       DateTime
+  completedAt     DateTime?
+  unitMfgCost     Float?
+  status          String    @default("PLANNED") // PLANNED | IN_PROGRESS | COMPLETED | REVERSED
+  supervisorId    String
+
+  location       Location        @relation(fields: [locationId], references: [id])
+  prodLine       Department      @relation(fields: [prodLineId], references: [id])
+  finishedItem   Item            @relation(fields: [finishedItemId], references: [id])
+  stockMovements StockMovement[]
+}
+
+model StockMovement {
+  id           String   @id @default(cuid())
+  txDate       DateTime
+  itemId       String
+  locationId   String
+  batchId      String?
+  movementType String   // GRN_IN | PROD_CONSUME | PROD_WASTE | PROD_OUTPUT | TRANSFER_OUT | TRANSFER_IN | SALE_OUT | RETURN_IN | ADJ_REVERSAL
+  qtyDelta     Float
+  unitCostKes  Float
+  totalCostKes Float
+  refDocType   String
+  refDocId     String
+  etimsSynced  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  item     Item             @relation(fields: [itemId], references: [id])
+  location Location         @relation(fields: [locationId], references: [id])
+  batch    ProductionBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([itemId, locationId, txDate])
+}
+
+model PurchaseExpense {
+  id                  String    @id @default(cuid())
+  docNo               String    @unique
+  txDate              DateTime
+  locationId          String
+  departmentId        String?
+  categoryId          String
+  supplierId          String?
+  grnId               String?
+  description         String
+  supplierInvNo       String
+  supplierPin         String?
+  supplierEtimsInvNo  String?
+  supplierEtimsCuNo   String?
+  etimsQrUrl          String?
+  etimsVerifiedAt     DateTime?
+  exemptionCode       String    @default("NONE") // NONE | EMOLUMENTS | IMPORTS | INVESTMENT_ALLOWANCES | INTEREST | AIRLINE_TICKETING | BANK_FEES | FINAL_WHT | NON_RESIDENT_SERVICES
+  isTaxDeductible     Boolean
+  deductibilityFlagMsg String?
+  qty                 Float     @default(1)
+  unitCostKes         Float     @default(0)
+  netAmountKes        Float
+  vatAmountKes        Float     @default(0)
+  whtAmountKes        Float     @default(0)
+  totalAmountKes      Float
+  paymentStatus       String    @default("UNPAID") // UNPAID | PARTIAL | PAID | REVERSED
+  isPersonalFlagged   Boolean   @default(false)
+  documentId          String?
+  journalId           String?
+  createdBy           String
+  createdAt           DateTime  @default(now())
+
+  location   Location            @relation(fields: [locationId], references: [id])
+  department Department?         @relation(fields: [departmentId], references: [id])
+  category   TransactionCategory @relation(fields: [categoryId], references: [id])
+  supplier   Supplier?           @relation(fields: [supplierId], references: [id])
+  grn        Grn?                @relation(fields: [grnId], references: [id])
+  journal    JournalEntry?       @relation(fields: [journalId], references: [id])
+}
+
+model Customer {
+  id              String  @id @default(cuid())
+  code            String  @unique
+  name            String
+  customerType    String  // WALK_IN | SUPERMARKET | DISTRIBUTOR | OTHER
+  kraPin          String?
+  phoneE164       String?
+  whatsappE164    String?
+  email           String?
+  creditLimitKes  Float   @default(0)
+  creditTermsD    Int     @default(0)
+  remindersPaused Boolean @default(false)
+  pauseReason     String?
+  isActive        Boolean @default(true)
+
+  salesInvoices SalesInvoice[]
+}
+
+model EtimsDevice {
+  id               String    @id @default(cuid())
+  locationId       String
+  mode             String    // OSCU | VSCU
+  kraTin           String
+  kraBhfId         String
+  dvcSrlNo         String    @unique
+  cmcKeyEnc        String
+  endpointUrl      String
+  lastSyncAt       DateTime?
+  simulateOutage   Boolean   @default(false)
+  isActive         Boolean   @default(true)
+
+  location        Location               @relation(fields: [locationId], references: [id])
+  salesInvoices   SalesInvoice[]
+  queueItems      EtimsSubmissionQueue[]
+}
+
+model SalesInvoice {
+  id             String    @id @default(cuid())
+  invoiceNo      String    @unique
+  invoiceType    String    // INVOICE | RECEIPT | CREDIT_NOTE | DEBIT_NOTE
+  origInvoiceId  String?
+  txDate         DateTime
+  dueDate        DateTime
+  locationId     String
+  customerId     String
+  saleChannel    String    // SHOP_POS | FACTORY_DIRECT | SUPERMARKET_CREDIT
+  paymentMode    String    // CASH | MPESA | CARD | CREDIT | MIXED
+  mpesaRef       String?
+  netAmountKes   Float
+  vatAmountKes   Float     @default(0)
+  totalAmountKes Float
+  amountPaidKes  Float     @default(0)
+  etimsDeviceId  String
+  etimsStatus    String    @default("PENDING") // PENDING | SIGNED_LOCAL | SUBMITTED | FAILED
+  etimsRcptNo    String?
+  etimsCuInvNo   String?
+  etimsSignature String?
+  etimsQrData    String?
+  etimsSignedAt  DateTime?
+  posShiftId     String?
+  journalId      String?
+  createdBy      String
+  createdAt      DateTime  @default(now())
+
+  location    Location           @relation(fields: [locationId], references: [id])
+  customer    Customer           @relation(fields: [customerId], references: [id])
+  etimsDevice EtimsDevice        @relation(fields: [etimsDeviceId], references: [id])
+  journal     JournalEntry?      @relation(fields: [journalId], references: [id])
+  lines       SalesInvoiceLine[]
+}
+
+model SalesInvoiceLine {
+  id             String @id @default(cuid())
+  salesInvoiceId String
+  itemId         String
+  qty            Float
+  unitPriceKes   Float
+  discountKes    Float  @default(0)
+  kraTaxTyCd     String
+  vatAmountKes   Float  @default(0)
+  lineTotalKes   Float
+
+  salesInvoice SalesInvoice @relation(fields: [salesInvoiceId], references: [id])
+  item         Item         @relation(fields: [itemId], references: [id])
+}
+
+model EtimsSubmissionQueue {
+  id             String   @id @default(cuid())
+  etimsDeviceId  String
+  payloadType    String   // SALE | CREDIT_NOTE | DEBIT_NOTE | ITEM_SAVE | STOCK_IO
+  sourceRecordId String
+  requestJson    String
+  responseJson   String?
+  status         String   @default("QUEUED") // QUEUED | RETRYING | SUCCEEDED | DEAD_LETTER
+  attemptCount   Int      @default(0)
+  nextRetryAt    DateTime @default(now())
+  lastError      String?
+  createdAt      DateTime @default(now())
+
+  etimsDevice EtimsDevice @relation(fields: [etimsDeviceId], references: [id])
+}
+
+model EtimsPurchaseSync {
+  id                 String   @id @default(cuid())
+  supplierPin        String
+  supplierName       String
+  supplierEtimsInvNo String   @unique
+  supplierEtimsCuNo  String
+  txDate             DateTime
+  netAmountKes       Float
+  vatAmountKes       Float
+  totalAmountKes     Float
+  syncedAt           DateTime @default(now())
+}
+
+model PosCashUp {
+  id               String   @id @default(cuid())
+  locationId       String
+  cashierId        String
+  businessDate     DateTime
+  expectedCashKes  Float
+  countedCashKes   Float
+  varianceKes      Float
+  expectedMpesaKes Float
+  expectedCardKes  Float
+  bankDepositRef   String?
+  depositSlipDocId String?
+  verifiedBy       String?
+  status           String   @default("OPEN") // OPEN | SUBMITTED | BANKED | VERIFIED
+  createdAt        DateTime @default(now())
+
+  location Location @relation(fields: [locationId], references: [id])
+}
+
+model FixedAsset {
+  id               String    @id @default(cuid())
+  assetTag         String    @unique
+  name             String
+  assetClass       String    // MACHINERY | VEHICLES | COMPUTERS | FURNITURE | BUILDINGS
+  locationId       String
+  purchaseDate     DateTime
+  purchaseCostKes  Float
+  residualValueKes Float     @default(0)
+  deprMethod       String    // STRAIGHT_LINE | REDUCING_BALANCE
+  bookDeprRatePct  Float
+  kraWearTearPct   Float
+  purchaseDocId    String?
+  status           String    @default("ACTIVE") // ACTIVE | DISPOSED | IMPAIRED
+  disposalDate     DateTime?
+  disposalProceeds Float?
+
+  location      Location            @relation(fields: [locationId], references: [id])
+  depreciations AssetDepreciation[]
+}
+
+model AssetDepreciation {
+  id             String @id @default(cuid())
+  assetId        String
+  fiscalPeriodId String
+  bookDeprKes    Float
+  accumDeprKes   Float
+  nbvKes         Float
+  journalId      String?
+
+  asset        FixedAsset    @relation(fields: [assetId], references: [id])
+  fiscalPeriod FiscalPeriod  @relation(fields: [fiscalPeriodId], references: [id])
+  journal      JournalEntry? @relation(fields: [journalId], references: [id])
+
+  @@unique([assetId, fiscalPeriodId])
+}
+
+model Employee {
+  id              String    @id @default(cuid())
+  empNo           String    @unique
+  fullName        String
+  nationalIdEnc   String
+  kraPinEnc       String
+  nssfNoEnc       String?
+  shaShifNoEnc    String?
+  bankAcctEnc     String?
+  bankCode        String?
+  locationId      String
+  departmentId    String?
+  payBasis        String    // MONTHLY | DAILY | HOURLY
+  baseRateKes     Float
+  hireDate        DateTime
+  terminationDate DateTime?
+  status          String    @default("ACTIVE") // ACTIVE | SUSPENDED | TERMINATED
+
+  location     Location             @relation(fields: [locationId], references: [id])
+  department   Department?          @relation(fields: [departmentId], references: [id])
+  contracts    EmploymentContract[]
+  timesheets   TimesheetEntry[]
+  payrollLines PayrollLine[]
+}
+
+model EmploymentContract {
+  id                    String    @id @default(cuid())
+  employeeId            String
+  contractType          String    // PERMANENT | FIXED_TERM | CASUAL
+  startDate             DateTime
+  endDate               DateTime?
+  writtenParticularsJson String
+  signedDocId           String?
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+}
+
+model StatutoryRateTable {
+  id             String    @id @default(cuid())
+  statutoryType  String    // PAYE | NSSF | SHIF | AHL | NITA | VAT | WHT
+  effectiveFrom  DateTime
+  effectiveTo    DateTime?
+  configJson     String
+  legalReference String?
+  updatedBy      String
+  updatedAt      DateTime  @default(now())
+}
+
+model TimesheetEntry {
+  id            String   @id @default(cuid())
+  employeeId    String
+  locationId    String
+  workDate      DateTime
+  regularHours  Float    @default(0)
+  ot15Hours     Float    @default(0)
+  ot20Hours     Float    @default(0)
+  source        String   // OCR_SCAN | CSV_IMPORT | BIOMETRIC | MANUAL
+  ocrConfidence Float?
+  sourceDocId   String?
+  approvedBy    String?
+  status        String   @default("REVIEW") // REVIEW | APPROVED | LOCKED
+
+  employee Employee @relation(fields: [employeeId], references: [id])
+  location Location @relation(fields: [locationId], references: [id])
+}
+
+model PayrollRun {
+  id               String   @id @default(cuid())
+  payrollMonth     DateTime
+  fiscalPeriodId   String
+  status           String   @default("DRAFT") // DRAFT | APPROVED | PAID | FILED
+  totalGrossKes    Float    @default(0)
+  totalPayeKes     Float    @default(0)
+  totalNssfEmpKes  Float    @default(0)
+  totalNssfErKes   Float    @default(0)
+  totalShifKes     Float    @default(0)
+  totalAhlEmpKes   Float    @default(0)
+  totalAhlErKes    Float    @default(0)
+  totalNitaKes     Float    @default(0)
+  totalNetPayKes   Float    @default(0)
+  journalId        String?
+  approvedBy       String?
+  createdAt        DateTime @default(now())
+
+  fiscalPeriod FiscalPeriod  @relation(fields: [fiscalPeriodId], references: [id])
+  journal      JournalEntry? @relation(fields: [journalId], references: [id])
+  lines        PayrollLine[]
+}
+
+model PayrollLine {
+  id                String  @id @default(cuid())
+  payrollRunId      String
+  employeeId        String
+  locationId        String
+  basicPayKes       Float
+  overtimePayKes    Float   @default(0)
+  allowancesKes     Float   @default(0)
+  grossPayKes       Float
+  nssfEmpKes        Float
+  nssfErKes         Float
+  shifKes           Float
+  ahlEmpKes         Float
+  ahlErKes          Float
+  nitaKes           Float   @default(50)
+  taxablePayKes     Float
+  payeGrossKes      Float
+  personalReliefKes Float
+  payeNetKes        Float
+  otherDeductionsKes Float  @default(0)
+  netPayKes         Float
+  rateSnapshotJson  String
+  payslipDocId      String?
+
+  payrollRun PayrollRun @relation(fields: [payrollRunId], references: [id])
+  employee   Employee   @relation(fields: [employeeId], references: [id])
+  location   Location   @relation(fields: [locationId], references: [id])
+}
+
+model Document {
+  id                  String    @id @default(cuid())
+  virtualPath         String
+  storageKey          String
+  sha256Hash          String
+  mimeType            String
+  fileSizeBytes       Int
+  contentBase64       String?   // Local store for portable ZIP export & viewer
+  docType             String    // ETIMS_INV | SUPPLIER_INV | RECEIPT | BANK_SLIP | CONTRACT | TAX_RETURN | KRA_CORRESPONDENCE | PAYSLIP | ASSET_DOC | DIRECTORS_MINUTES | CONSTITUTIONAL
+  txDate              DateTime
+  counterpartyName    String?
+  refNumber           String?
+  amountKes           Float?
+  categoryId          String?
+  locationId          String?
+  linkedTable         String?
+  linkedRecordId      String?
+  retentionClass      String    // TAX_5Y | ACCOUNTING_7Y | DIRECTORS_MINUTES_7Y | EMPLOYMENT_POST_EXIT_5Y | IMPORT_EXPORT_5Y | ASSET_LIFETIME | PERMANENT_CONSTITUTIONAL
+  retentionClockStart DateTime?
+  retainUntilDate     DateTime?
+  legalHold           Boolean   @default(false)
+  legalHoldReason     String?
+  archiveStatus       String    @default("ACTIVE") // ACTIVE | ELIGIBLE_ARCHIVE | ARCHIVED
+  archiveApprovedBy   String?
+  ocrRawJson          String?
+  ocrMinConfidence    Float?
+  ocrReviewStatus     String    @default("NOT_NEEDED") // NOT_NEEDED | PENDING_REVIEW | VERIFIED
+  uploadedBy          String
+  createdAt           DateTime  @default(now())
+
+  category TransactionCategory? @relation(fields: [categoryId], references: [id])
+  location Location?            @relation(fields: [locationId], references: [id])
+
+  @@index([txDate, docType, categoryId])
+}
+
+model BankStatement {
+  id                String   @id @default(cuid())
+  bankAccountGlId   String
+  txDate            DateTime
+  valueDate         DateTime?
+  reference         String?
+  description       String
+  debitKes          Float    @default(0)
+  creditKes         Float    @default(0)
+  runningBalanceKes Float?
+  matchedJeId       String?
+  reconStatus       String   @default("UNRECONCILED") // UNRECONCILED | MATCHED | DISCREPANCY
+
+  bankAccountGl GlAccount     @relation(fields: [bankAccountGlId], references: [id])
+  matchedJe     JournalEntry? @relation(fields: [matchedJeId], references: [id])
+}
+
+model TaxFiling {
+  id               String   @id @default(cuid())
+  taxType          String   // VAT | PAYE | WHT | CIT | AHL | NSSF | SHIF
+  periodStart      DateTime
+  periodEnd        DateTime
+  dueDate          DateTime
+  taxPayableKes    Float
+  kraAckNo         String?
+  paymentReceiptNo String?
+  returnDocId      String?
+  receiptDocId     String?
+  status           String   @default("DRAFT") // DRAFT | FILED | PAID
+}
+
+model AuditDiscrepancyNote {
+  id               String   @id @default(cuid())
+  financialYearId  String
+  sectionCode      String
+  linkedRecordId   String?
+  issueSummary     String
+  staffExplanation String?
+  resolutionStatus String   @default("OPEN") // OPEN | EXPLAINED | RESOLVED
+  annotatedBy      String?
+  updatedAt        DateTime @updatedAt
+
+  financialYear FinancialYear @relation(fields: [financialYearId], references: [id])
+}
+
+model DebtReminderTemplate {
+  id           String  @id @default(cuid())
+  stageCode    String  @unique // PRE_DUE_5 | DUE_0 | OVERDUE_7 | OVERDUE_15 | OVERDUE_30 | OVERDUE_60 | OVERDUE_90
+  daysFromDue  Int
+  channelsJson String  // ["SMS","EMAIL","WHATSAPP"]
+  subject      String
+  bodyTemplate String
+  isActive     Boolean @default(true)
+}
+
+model NotificationLog {
+  id             String   @id @default(cuid())
+  alertType      String   // REORDER | DEBT_REMINDER | ETIMS_FAIL | VSCU_OFFLINE | TAX_DEADLINE | CONTRACT_EXPIRY | BANK_UNRECONCILED
+  channel        String   // SMS | EMAIL | WHATSAPP | IN_APP
+  recipientRef   String
+  linkedRecordId String?
+  messageBody    String
+  providerMsgId  String?
+  deliveryStatus String   @default("SENT") // QUEUED | SENT | DELIVERED | FAILED
+  sentAt         DateTime @default(now())
+}
+
+model ClosingChecklist {
+  id             String    @id @default(cuid())
+  cadence        String    // DAILY | MONTHLY | ANNUAL
+  periodKey      String    // e.g. '2026-11-28', '2026-11', '2025'
+  fiscalPeriodId String?
+  taskCode       String
+  taskLabel      String
+  isCompleted    Boolean   @default(false)
+  completedBy    String?
+  completedAt    DateTime?
+
+  fiscalPeriod FiscalPeriod? @relation(fields: [fiscalPeriodId], references: [id])
+
+  @@unique([cadence, periodKey, taskCode])
+}

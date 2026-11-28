@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+_api_node_only/
+.env
+.env.local
+prisma/dev.db
+prisma/dev.db-journal
+.wrangler/
+scripts/d1-seed.json
+scripts/d1-chunks/
+tsconfig.tsbuildinfo

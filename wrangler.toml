@@ -1,0 +1,9 @@
+name = "etimms-integrated-erp"
+pages_build_output_dir = "out"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "etimms-integrated-erp-db"
+database_id = "4bfd3fce-83cb-473e-b4fb-e3761eaeea24"
